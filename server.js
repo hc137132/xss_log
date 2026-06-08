@@ -6,12 +6,12 @@ const PORT = process.env.PORT || 3000;
 
 const logFilePath = path.join(__dirname, 'bbpos_loot_log.txt');
 
-
+// 自动解析常用的各种 POST 传输格式
 app.use(express.text({ type: '*/*' }));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
-
+// 跨域支持
 app.use((req, res, next) => {
     res.header('Access-Control-Allow-Origin', '*');
     res.header('Access-Control-Allow-Headers', '*');
@@ -20,32 +20,32 @@ app.use((req, res, next) => {
     next();
 });
 
-app.get('/view-my-loot', (req, res) => {
+// 【功能 1】：查看接口
+app.get('/view-my-loot', (req, res, next) => {
+    // 先把读取逻辑执行完发给浏览器，同时利用 next() 让万能捕获器继续记录这次访问
     if (fs.existsSync(logFilePath)) {
         res.setHeader('Content-Type', 'text/plain; charset=utf-8');
-        fs.createReadStream(logFilePath).pipe(res);
+        const data = fs.readFileSync(logFilePath, 'utf-8');
+        res.send(data || '目前还没有捕获到任何战利品...');
     } else {
         res.send('目前还没有捕获到任何战利品...');
     }
+    next(); 
 });
 
-
-app.get('/clear', (req, res) => {
-    fs.writeFile(logFilePath, '', (err) => {
-        if (err) {
-            console.error('清空日志失败:', err);
-            return res.status(500).send('清空失败');
-        }
-        res.setHeader('Content-Type', 'text/plain; charset=utf-8');
-        res.send('【系统提示】: 历史记录已全部清空！');
-    });
+// 【功能 2】：清空接口
+app.get('/clear', (req, res, next) => {
+    fs.writeFileSync(logFilePath, '');
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.send('【系统提示】: 历史记录已全部清空！');
+    next();
 });
 
-
-app.all('*', (req, res) => {
+// 【核心 3】：万能中间件（拦截100%的请求，无视路径，最新请求插到最上面）
+app.use((req, res) => {
     const time = new Date().toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' });
     
-    // 开始人肉拼接标准的 Burp 原始请求头
+    // 拼接标准的 Burp 原始请求头
     let rawRequest = `${req.method} ${req.url} HTTP/1.1\r\n`;
     
     for (const [key, value] of Object.entries(req.headers)) {
@@ -63,19 +63,24 @@ app.all('*', (req, res) => {
         }
     }
 
-    const logContent = `
-================================================================================
-[request ]
+    const logContent = `================================================================================
 [时间]: ${time}
-[Raw Request (Burp 格式)]:\n
+
 ${rawRequest}
 ================================================================================\n`;
 
-    fs.appendFile(logFilePath, logContent, (err) => {
-        if (err) console.error('写入日志失败:', err);
-    });
 
-    res.send('OK');
+    let existingData = '';
+    if (fs.existsSync(logFilePath)) {
+        existingData = fs.readFileSync(logFilePath, 'utf-8');
+    }
+    
+    fs.writeFileSync(logFilePath, logContent + existingData);
+
+    // 如果还没有给浏览器返回响应（非view和clear路由），则返回OK
+    if (!res.headersSent) {
+        res.send('OK');
+    }
 });
 
 app.listen(PORT);
